@@ -1,0 +1,232 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Транспортный уровень LLM-переводчика",
+    "description": "HTTP API транспортного уровня (сетевые технологии в АСОИУ, вариант LLM-2). Задания в Kafka публикуются при вызове POST /input (брокер по умолчанию localhost:29092, топик translation.jobs).",
+    "version": "0.1.0"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8090",
+      "description": "Локальный транспортный сервис (TRANSPORT_ADDR по умолчанию)"
+    }
+  ],
+  "tags": [
+    { "name": "Инициализация перевода", "description": "П. 5.2.1 ТЗ — метод Input" },
+    { "name": "Сегментация и фрагменты", "description": "П. 5.2.2 ТЗ — метод Send (метаданные и фрагменты)" }
+  ],
+  "paths": {
+    "/input": {
+      "post": {
+        "tags": ["Инициализация перевода"],
+        "summary": "Инициализировать процесс перевода",
+        "description": "Сбрасывает очередь сегментов для sender_id, публикует JSON-задание в Kafka и асинхронно вызывает HTTP Transfer канального уровня.",
+        "operationId": "transport_input_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/TranslationInput" }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Запрос принят, перевод запущен",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/InputAccepted" }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка валидации тела запроса",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/send/metadata": {
+      "post": {
+        "tags": ["Сегментация и фрагменты"],
+        "summary": "Передать метаданные сегментации (первое сообщение Send)",
+        "description": "П. 5.2.2.1.1 — идентификатор отправителя и предполагаемый язык оригинала после определения LLM.",
+        "operationId": "transport_send_metadata_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SendMetadata" }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Метаданные приняты"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/send/fragment": {
+      "post": {
+        "tags": ["Сегментация и фрагменты"],
+        "summary": "Передать фрагмент перевода (последующие сообщения Send)",
+        "description": "П. 5.2.2.1.2 — фрагмент текста, порядковый номер, флаг окончания перевода.",
+        "operationId": "transport_send_fragment_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/SendFragment" }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Фрагмент принят"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/HTTPValidationError" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "type": "object",
+        "title": "HTTPValidationError",
+        "properties": {
+          "detail": {
+            "type": "array",
+            "title": "Detail",
+            "items": { "$ref": "#/components/schemas/ValidationError" }
+          }
+        }
+      },
+      "ValidationError": {
+        "type": "object",
+        "title": "ValidationError",
+        "required": ["loc", "msg", "type"],
+        "properties": {
+          "loc": {
+            "type": "array",
+            "title": "Location",
+            "items": {
+              "anyOf": [{ "type": "string" }, { "type": "integer" }]
+            }
+          },
+          "msg": { "type": "string", "title": "Message" },
+          "type": { "type": "string", "title": "Error Type" },
+          "input": { "title": "Input" },
+          "ctx": { "type": "object", "title": "Context" }
+        }
+      },
+      "TranslationInput": {
+        "type": "object",
+        "title": "TranslationInput",
+        "required": ["sender_id", "target_lang", "text"],
+        "properties": {
+          "sender_id": {
+            "type": "string",
+            "title": "Sender Id",
+            "description": "Уникальный идентификатор отправителя (связь с WebSocket на прикладном уровне)"
+          },
+          "source_lang": {
+            "anyOf": [{ "type": "string" }, { "type": "null" }],
+            "title": "Source Lang",
+            "description": "Язык оригинала (необязательно; может быть уточнён LLM)"
+          },
+          "target_lang": {
+            "type": "string",
+            "title": "Target Lang",
+            "description": "Целевой язык перевода"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "Исходный текст для перевода"
+          }
+        }
+      },
+      "InputAccepted": {
+        "type": "object",
+        "title": "InputAccepted",
+        "properties": {
+          "status": {
+            "type": "string",
+            "example": "accepted",
+            "description": "Статус приёма запроса"
+          },
+          "sender_id": {
+            "type": "string",
+            "description": "Идентификатор отправителя"
+          }
+        }
+      },
+      "SendMetadata": {
+        "type": "object",
+        "title": "SendMetadata",
+        "required": ["sender_id"],
+        "properties": {
+          "sender_id": {
+            "type": "string",
+            "title": "Sender Id",
+            "description": "Идентификатор отправителя"
+          },
+          "assumed_source_lang": {
+            "type": "string",
+            "title": "Assumed Source Lang",
+            "description": "Предполагаемый язык оригинала (после анализа LLM)"
+          }
+        }
+      },
+      "SendFragment": {
+        "type": "object",
+        "title": "SendFragment",
+        "required": ["sender_id", "fragment", "seq"],
+        "properties": {
+          "sender_id": {
+            "type": "string",
+            "title": "Sender Id",
+            "description": "Идентификатор отправителя"
+          },
+          "fragment": {
+            "type": "string",
+            "title": "Fragment",
+            "description": "Фрагмент перевода"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq",
+            "description": "Порядковый номер фрагмента"
+          },
+          "end": {
+            "type": "boolean",
+            "title": "End",
+            "description": "Флаг окончания перевода (true на последнем фрагменте)",
+            "default": false
+          }
+        }
+      }
+    }
+  }
+}
